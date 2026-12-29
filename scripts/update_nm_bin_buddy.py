@@ -15,11 +15,6 @@ COUNCIL_URL = "https://my.guildford.gov.uk/customers/s/view-bin-collections"
 WEEKS_AHEAD = 12
 TEST_MODE = False
 
-# One-off holiday overrides (Tuesday -> actual collection day)
-HOLIDAY_OVERRIDES = {
-    "2026-12-29": "2026-12-30"
-}
-
 
 def fetch_page_text():
     with sync_playwright() as p:
@@ -50,24 +45,50 @@ def fetch_page_text():
         return text
 
 
-def parse_next_collection_date(text):
-    matches = re.findall(r"(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+\d{1,2}\s+[A-Za-z]+\s+\d{4}", text)
-    dates = []
-    for m in matches:
+def parse_any_date(s):
+    formats = [
+        "%A %d %B %Y",  # Tuesday 30 December 2026
+        "%a %d %b %Y",  # Tue 30 Dec 2026
+        "%d %B %Y",     # 30 December 2026
+        "%d %b %Y",     # 30 Dec 2026
+        "%d/%m/%Y"      # 30/12/2026
+    ]
+    for fmt in formats:
         try:
-            d = datetime.strptime(m, "%A %d %B %Y")
-            dates.append(d)
+            return datetime.strptime(s, fmt)
         except:
             pass
+    return None
+
+
+def parse_next_collection_date(text):
+    patterns = [
+        r"(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+\d{1,2}\s+[A-Za-z]+\s+\d{4}",
+        r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+\d{1,2}\s+[A-Za-z]+\s+\d{4}",
+        r"\d{1,2}\s+[A-Za-z]+\s+\d{4}",
+        r"\d{1,2}/\d{1,2}/\d{4}"
+    ]
+
+    dates = []
+    for pat in patterns:
+        for m in re.findall(pat, text):
+            # If regex returns only part, rebuild the full match
+            if isinstance(m, tuple):
+                m = " ".join(m)
+            d = parse_any_date(m)
+            if d:
+                dates.append(d)
+
     if not dates:
         return None
+
     today = datetime.now()
     future = [d for d in dates if d.date() >= today.date()]
     return sorted(future)[0] if future else sorted(dates)[0]
 
 
 def next_tuesday(today):
-    weekday_target = 1
+    weekday_target = 1  # Tuesday
     days_ahead = (weekday_target - today.weekday()) % 7
     return today + timedelta(days=days_ahead)
 
@@ -122,11 +143,7 @@ CALSCALE:GREGORIAN
         holiday_msg = None
         holiday_notice_day = tuesday - timedelta(days=1)
 
-        override = HOLIDAY_OVERRIDES.get(tuesday.strftime("%Y-%m-%d"))
-        if override:
-            collection_date = tz.localize(datetime.strptime(override, "%Y-%m-%d"))
-            holiday_msg = f"Collection moved this week: {collection_date.strftime('%A')} instead of Tuesday."
-        elif next_week_shift and i == 0:
+        if next_week_shift and i == 0:
             collection_date = next_week_shift
             holiday_msg = next_week_msg
 
