@@ -12,8 +12,13 @@ REFERENCE_TUESDAY = tz.localize(datetime(2026, 3, 10))  # Tue 10 March 2026 = Bl
 
 COUNCIL_URL = "https://my.guildford.gov.uk/customers/s/view-bin-collections"
 
-WEEKS_AHEAD = 12  # number of future weeks to include in the calendar
-TEST_MODE = False  # keep False
+WEEKS_AHEAD = 12
+TEST_MODE = False
+
+# One-off holiday overrides (Tuesday -> actual collection day)
+HOLIDAY_OVERRIDES = {
+    "2026-12-29": "2026-12-30"
+}
 
 
 def fetch_page_text():
@@ -22,29 +27,22 @@ def fetch_page_text():
         page = browser.new_page()
         page.goto(COUNCIL_URL, wait_until="domcontentloaded")
 
-        # Accept cookies if prompted
         try:
             if page.locator("text=Accept").first.is_visible():
                 page.locator("text=Accept").first.click()
         except:
             pass
 
-        # Enter postcode only
         textbox = page.get_by_role("textbox").first
         textbox.click()
         textbox.fill("GU2 4LL")
 
-        # Click "Find address"
         page.get_by_role("button", name="Find address").click()
         page.wait_for_timeout(2000)
 
-        # Select the radio option for your address
         page.locator("text=10 NETHER MOUNT, GUILDFORD, GU2 4LL").click()
 
-        # Click Continue
         page.get_by_role("button", name="Continue").click()
-
-        # Wait for results
         page.wait_for_timeout(3000)
 
         text = page.inner_text("body")
@@ -69,7 +67,7 @@ def parse_next_collection_date(text):
 
 
 def next_tuesday(today):
-    weekday_target = 1  # Tuesday
+    weekday_target = 1
     days_ahead = (weekday_target - today.weekday()) % 7
     return today + timedelta(days=days_ahead)
 
@@ -107,7 +105,6 @@ def generate_calendar():
     next_week_shift = None
     next_week_msg = None
 
-    # If the council shows a different day for the next collection
     if next_date and next_date.date() != scheduled_tuesday.date():
         next_week_shift = tz.localize(next_date)
         next_week_msg = f"Collection moved this week: {next_week_shift.strftime('%A')} instead of Tuesday."
@@ -125,7 +122,11 @@ CALSCALE:GREGORIAN
         holiday_msg = None
         holiday_notice_day = tuesday - timedelta(days=1)
 
-        if next_week_shift and i == 0:
+        override = HOLIDAY_OVERRIDES.get(tuesday.strftime("%Y-%m-%d"))
+        if override:
+            collection_date = tz.localize(datetime.strptime(override, "%Y-%m-%d"))
+            holiday_msg = f"Collection moved this week: {collection_date.strftime('%A')} instead of Tuesday."
+        elif next_week_shift and i == 0:
             collection_date = next_week_shift
             holiday_msg = next_week_msg
 
@@ -146,4 +147,3 @@ if __name__ == "__main__":
     cal = generate_calendar()
     with open("nm_bin_buddy.ics", "w") as f:
         f.write(cal)
-
