@@ -4,7 +4,7 @@ import pytz
 from playwright.sync_api import sync_playwright
 
 TIMEZONE = "Europe/London"
-REMINDER_TIME = "T183000"
+REMINDER_TIME = "T183000"  # 6:30pm
 CAL_NAME = "NM Bin Buddy"
 
 tz = pytz.timezone(TIMEZONE)
@@ -13,7 +13,7 @@ REFERENCE_TUESDAY = tz.localize(datetime(2026, 3, 10))  # Tue 10 March 2026 = Bl
 COUNCIL_URL = "https://my.guildford.gov.uk/customers/s/view-bin-collections"
 
 WEEKS_AHEAD = 12  # number of future weeks to include in the calendar
-TEST_MODE = False  # test off
+TEST_MODE = False  # keep False
 
 
 def fetch_page_text():
@@ -69,10 +69,8 @@ def parse_next_collection_date(text):
 
 
 def next_tuesday(today):
-    weekday_target = 1
+    weekday_target = 1  # Tuesday
     days_ahead = (weekday_target - today.weekday()) % 7
-    if days_ahead == 0:
-        days_ahead = 7
     return today + timedelta(days=days_ahead)
 
 
@@ -105,26 +103,15 @@ def generate_calendar():
     next_date = parse_next_collection_date(text)
 
     scheduled_tuesday = next_tuesday(today)
-    holiday_change = False
-    holiday_msg = ""
-    holiday_week_date = None
 
-    # TEST MODE: force a one‑week shift to Wednesday
-    if TEST_MODE:
-        holiday_change = True
-        holiday_week_date = scheduled_tuesday + timedelta(days=1)
-        holiday_msg = "Collection moved this week: Wednesday instead of Tuesday."
+    next_week_shift = None
+    next_week_msg = None
 
     # If the council shows a different day for the next collection
     if next_date and next_date.date() != scheduled_tuesday.date():
-        holiday_change = True
-        holiday_week_date = tz.localize(next_date)
-        holiday_msg = f"Collection moved this week: {holiday_week_date.strftime('%A')} instead of Tuesday."
+        next_week_shift = tz.localize(next_date)
+        next_week_msg = f"Collection moved this week: {next_week_shift.strftime('%A')} instead of Tuesday."
 
-    # Monday reminder day (day before normal Tuesday)
-    holiday_notice_day = scheduled_tuesday - timedelta(days=1)
-
-    # Build rolling reminders for the next N weeks
     cal = f"""BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//NM Bin Buddy//EN
@@ -133,11 +120,14 @@ CALSCALE:GREGORIAN
 """
 
     for i in range(WEEKS_AHEAD):
-        collection_date = scheduled_tuesday + timedelta(days=7 * i)
+        tuesday = scheduled_tuesday + timedelta(days=7 * i)
+        collection_date = tuesday
+        holiday_msg = None
+        holiday_notice_day = tuesday - timedelta(days=1)
 
-        # If the holiday shift is this week, use the shifted date
-        if holiday_change and holiday_week_date and week_tuesday(collection_date).date() == week_tuesday(holiday_week_date).date():
-            collection_date = holiday_week_date
+        if next_week_shift and i == 0:
+            collection_date = next_week_shift
+            holiday_msg = next_week_msg
 
         bin_type = bin_type_for_week(collection_date)
         reminder_day = collection_date - timedelta(days=1)
@@ -145,8 +135,7 @@ CALSCALE:GREGORIAN
         summary = f"Reminder: put out your {bin_type} bin – and give your neighbour a wave if theirs is still in!"
         cal += make_event(reminder_day, summary, f"nm-reminder-{reminder_day.strftime('%Y%m%d')}")
 
-        # Holiday alert should always be Monday 4:30pm
-        if holiday_change and holiday_week_date and week_tuesday(collection_date).date() == week_tuesday(holiday_week_date).date():
+        if holiday_msg:
             cal += make_event(holiday_notice_day, holiday_msg, f"nm-holiday-{holiday_notice_day.strftime('%Y%m%d')}")
 
     cal += "END:VCALENDAR"
@@ -157,3 +146,4 @@ if __name__ == "__main__":
     cal = generate_calendar()
     with open("nm_bin_buddy.ics", "w") as f:
         f.write(cal)
+
